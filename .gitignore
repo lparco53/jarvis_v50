@@ -1,0 +1,8 @@
+.env
+venv/
+__pycache__/
+*.pyc
+data/chroma_db/
+logs/*.log
+data/models/*.onnx
+data/models/*.bin
