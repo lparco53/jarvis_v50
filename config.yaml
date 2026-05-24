@@ -1,48 +1,39 @@
 audio:
-  mic_device_index: 24
-  speaker_device_index: 24
+  mic_device_index: 0
   sample_rate: 16000
-
-wake_word:
-  model_path: data/models/hey_jarvis.onnx
-  vad_threshold: 0.5
-
-stt:
-  model: medium
-  device: cuda
-  compute_type: float16
-
-tts:
-  voice: af_bella
-  model_path: data/models/kokoro-v1.0.onnx
-  voices_path: data/models/voices-v1.0.bin
-  fallback_cmd: "espeak-ng -v en-us+f3 -s 160"
-
-llm:
-  provider: xai
-  model: grok-2-latest
-  memory_limit: 10
-  location: "Bancroft, Ontario, Canada"
-
-speaker_id:
-  enabled: true
-  profiles_path: data/voice_profiles.json
-  threshold: 0.75
-  fallback_role: guest
-
-memory:
-  enabled: true
-  db_path: data/chroma_db
-  collection: jarvis_memories
-
+  speaker_device_index: 31
 avatar:
+  asset_path: ui/avatar/
   enabled: false
   provider: local
-  asset_path: ui/avatar/
-
-video:
-  enabled: false
-
+llm:
+  location: Bancroft, Ontario, Canada
+  memory_limit: 10
+  model: llama-3.3-70b-versatile
+  provider: groq
 logging:
   max_size_mb: 10
   retention_days: 7
+memory:
+  collection: jarvis_memories
+  db_path: data/chroma_db
+  enabled: true
+speaker_id:
+  enabled: true
+  fallback_role: guest
+  profiles_path: data/voice_profiles.json
+  threshold: 0.75
+stt:
+  compute_type: int8
+  device: cuda
+  model: small
+tts:
+  fallback_cmd: espeak-ng -v en-us+f3 -s 160
+  model_path: data/models/kokoro-v1.0.onnx
+  voice: af_bella
+  voices_path: data/models/voices-v1.0.bin
+video:
+  enabled: false
+wake_word:
+  model_path: data/models/hey_jarvis.onnx
+  vad_threshold: 0.7
