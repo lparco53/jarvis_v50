@@ -8,9 +8,9 @@ from openai import OpenAI
 from loguru import logger
 import os
 
-PLAYBACK_RATE  = 16000
+PLAYBACK_RATE  = 44100
 SPEAKER_DEVICE = 31
-PEAK_TARGET    = 0.95
+PEAK_TARGET    = 0.50
 
 def load_tts_model(config):
     api_key = os.getenv("GROQ_API_KEY", "")
@@ -36,7 +36,8 @@ def speak(text, tts_client, config, stop_event=None):
         samples, sample_rate = sf.read(audio_bytes, dtype="float32")
         if samples.ndim > 1:
             samples = samples[:, 0]
-        samples = soxr.resample(samples, sample_rate, PLAYBACK_RATE)
+        if sample_rate != PLAYBACK_RATE:
+            samples = soxr.resample(samples, sample_rate, PLAYBACK_RATE)
         peak = np.max(np.abs(samples))
         if peak > 0.001:
             samples = samples / peak * PEAK_TARGET
