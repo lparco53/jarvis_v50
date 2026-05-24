@@ -5,4 +5,5 @@ __pycache__/
 data/chroma_db/
 logs/*.log
 data/models/*.onnx
-data/models/*.bin
+data/models/*.bin*.bak
+*.bak2
