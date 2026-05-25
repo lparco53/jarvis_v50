@@ -18,24 +18,36 @@ def load_wake_word_model(config):
     return model
 
 def listen_for_wake_word(config, oww_model, mic_queue):
-    threshold = config["wake_word"]["vad_threshold"]
+    threshold = config["wake_word"]["threshold"]
     mic_index = config["audio"]["mic_device_index"]
     logger.info(f"LISTENING -- mic device {mic_index}, threshold {threshold}")
+    
+    # Flush queue
     while True:
         try:
             mic_queue.get_nowait()
         except queue.Empty:
             break
+    
     chunks = 0
+    logger.info(f"[DEBUG] Queue size at start: {mic_queue.qsize()}")
+    
     while True:
         try:
             chunk = mic_queue.get(timeout=1.0)
         except queue.Empty:
+            logger.warning("[DEBUG] Queue empty after 1 second timeout")
             continue
+        
         chunks += 1
+        if chunks % 10 == 0:
+            logger.info(f"[DEBUG] Processed {chunks} chunks, queue size: {mic_queue.qsize()}")
+        
         scores = oww_model.predict(chunk)
+        
         if chunks <= 10:
             continue
+        
         for wakeword, score in scores.items():
             if score > threshold:
                 logger.info(f"Wake word detected! model={wakeword} score={score:.3f}")

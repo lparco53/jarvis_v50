@@ -19,7 +19,7 @@ from pipeline.wake_word import load_wake_word_model, listen_for_wake_word
 from pipeline.recorder import record_until_silence
 from pipeline.stt import load_stt_model, transcribe
 from pipeline.tts import load_tts_model, speak
-from pipeline.brain import load_brain, think
+from pipeline.brain import load_brain, think, switch_provider
 
 COOLDOWN_SECONDS = 1.5
 
@@ -59,8 +59,39 @@ def check_network():
         logger.info("Network connectivity confirmed")
         return True
     except socket.error:
-        logger.warning("No internet connection -- Groq API will not work")
+        logger.warning("No internet connection -- API will not work")
         return False
+
+
+def ensure_audio_routing():
+    """Self-healing audio check - ensures ReSpeaker is the default PulseAudio sink."""
+    import subprocess
+    try:
+        result = subprocess.run(['pactl', 'info'], capture_output=True, text=True, timeout=5)
+        default_sink = ""
+        for line in result.stdout.split('\n'):
+            if 'Default Sink:' in line:
+                default_sink = line.split(':', 1)[1].strip()
+                break
+        
+        if 'reSpeaker' in default_sink or 'Seeed' in default_sink:
+            logger.info(f"Audio routing OK: {default_sink}")
+            return
+        
+        logger.warning(f"Audio routing broken (current: {default_sink}) - fixing...")
+        result = subprocess.run(['pactl', 'list', 'sinks', 'short'], capture_output=True, text=True, timeout=5)
+        for line in result.stdout.split('\n'):
+            if 'reSpeaker' in line or 'Seeed' in line:
+                parts = line.split()
+                if len(parts) >= 2:
+                    sink_name = parts[1]
+                    subprocess.run(['pactl', 'set-default-sink', sink_name], timeout=5)
+                    logger.info(f"Audio routing fixed: {sink_name}")
+                    return
+        
+        logger.warning("Could not find ReSpeaker sink to set as default")
+    except Exception as e:
+        logger.warning(f"Audio routing check failed: {e}")
 
 
 def beep(config):
@@ -73,7 +104,7 @@ def beep(config):
 
 def flush_wake_word_model(oww_model):
     silent = np.zeros(1280, dtype=np.int16)
-    for _ in range(30):
+    for _ in range(35):
         oww_model.predict(silent)
 
 
@@ -102,6 +133,8 @@ def main():
     logger.info("=== JARVIS V32 STARTING ===")
     check_system_health()
     check_network()
+    ensure_audio_routing()
+    
     config    = load_config()
     oww_model = load_wake_word_model(config)
     stt_model = load_stt_model(config)
@@ -154,6 +187,37 @@ def main():
                 logger.warning("Nothing transcribed -- returning to LISTENING")
                 speak("I did not catch that.", tts_model, config)
                 continue
+            
+            text_lower = text.lower()
+            logger.info(f"[DEBUG] Checking switch: text_lower={text_lower!r}")
+            
+            # Explicit boolean test for debugging
+            test_grok = "switch to grok" in text_lower
+            test_xai = "switch to xai" in text_lower
+            test_llama = "switch to llama" in text_lower
+            test_groq = "switch to groq" in text_lower
+            logger.info(f"[DEBUG] Boolean tests: grok={test_grok}, xai={test_xai}, llama={test_llama}, groq={test_groq}")
+            
+            if "switch to grok" in text_lower or "switch to xai" in text_lower:
+                logger.info("[DEBUG] Matched 'switch to grok' or 'switch to xai'")
+                new_client, display = switch_provider("grok")
+                if new_client:
+                    client = new_client
+                    speak(f"Switched to {display}.", tts_model, config)
+                else:
+                    speak("I could not switch to Grok. Please check your xAI API key.", tts_model, config)
+                continue
+            elif "switch to llama" in text_lower or "switch to groq" in text_lower:
+                logger.info("[DEBUG] Matched 'switch to llama' or 'switch to groq'")
+                new_client, display = switch_provider("groq")
+                if new_client:
+                    client = new_client
+                    speak(f"Switched to {display}.", tts_model, config)
+                else:
+                    speak("I could not switch to Llama. Please check your Groq API key.", tts_model, config)
+                continue
+            
+            logger.info("[DEBUG] No switch command detected, proceeding to think()")
             reply = think(text, client, history, config)
             logger.info("STATE: SPEAKING")
             flush_wake_word_model(oww_model)
