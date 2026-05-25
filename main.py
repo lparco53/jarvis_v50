@@ -198,7 +198,8 @@ def main():
             test_groq = "switch to groq" in text_lower
             logger.info(f"[DEBUG] Boolean tests: grok={test_grok}, xai={test_xai}, llama={test_llama}, groq={test_groq}")
             
-            if "switch to grok" in text_lower or "switch to xai" in text_lower:
+            # Fuzzy matching for common STT misspellings
+            if any(x in text_lower for x in ["switch to grok", "switch to gruck", "switch to grog", "switch to grock", "switch to xai"]):
                 logger.info("[DEBUG] Matched 'switch to grok' or 'switch to xai'")
                 new_client, display = switch_provider("grok")
                 if new_client:
@@ -207,7 +208,7 @@ def main():
                 else:
                     speak("I could not switch to Grok. Please check your xAI API key.", tts_model, config)
                 continue
-            elif "switch to llama" in text_lower or "switch to groq" in text_lower:
+            elif any(x in text_lower for x in ["switch to llama", "switch to lamma", "switch to lemma", "switch to groq", "switch to grok"]):
                 logger.info("[DEBUG] Matched 'switch to llama' or 'switch to groq'")
                 new_client, display = switch_provider("groq")
                 if new_client:
