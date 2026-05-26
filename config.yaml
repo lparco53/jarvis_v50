@@ -1,28 +1,23 @@
 audio:
   mic_device_index: 0
-  speaker_device_index: 31
   sample_rate: 16000
-
-recorder:
-  vad_threshold: 0.01
-  silence_duration: 1.0
-
+  speaker_device_index: 31
 llm:
   location: Bancroft, Ontario, Canada
   memory_limit: 10
   model: grok-4.3
   provider: xai
-
+recorder:
+  silence_duration: 1.0
+  vad_threshold: 0.01
 stt:
   compute_type: int8
   device: cuda
   model: small
-
 tts:
   fallback_cmd: espeak-ng -v en-us
   model: tts-1
   voice: alloy
-
 wake_word:
   model_path: /home/lou/jarvis_v32/data/models/hey_jarvis.onnx
   threshold: 0.7

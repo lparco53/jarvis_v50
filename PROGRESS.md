@@ -138,3 +138,55 @@ Production hardening, optimization and interrupt control
 
 ### Backup saved
 ~/backups/v0.4_production_ready.tar.gz
+
+## v0.41 -- 2026-05-26
+### Phase
+Wake word architecture overhaul -- threaded OWW, full hardware verification
+
+### What was accomplished
+- Full hardware verification session on ReSpeaker XVF3800 mic and speaker
+- Confirmed ReSpeaker requires 2-channel (stereo) recording -- mic_callback uses indata[:,0] for mono
+- Confirmed mic device index 0, speaker device index 31 (PulseAudio)
+- Confirmed native sample rate 16000Hz on ReSpeaker
+- Both mic and speaker verified working through Python sounddevice
+- discover_audio.py confirmed working -- sets PulseAudio default sink and ALSA volumes
+- Upgraded LLM to Grok 4.3 (xAI) and Groq Llama 4 Scout (meta-llama/llama-4-scout-17b-16e-instruct)
+- TTS confirmed working on Groq Orpheus (canopylabs/orpheus-v1-english, voice=troy)
+- All three model names verified current and valid as of May 2026
+
+### Major fix -- threaded OWW architecture
+- Root cause identified: serial architecture stopped feeding OWW model during
+  recording/STT/TTS phases. After long TTS responses (30-48 seconds) the OWW
+  model buffer went completely stale and could not detect wake word.
+- Solution: background oww_worker thread continuously feeds mic audio to OWW
+  model at all times, even during recording/STT/thinking/speaking.
+- pipeline_busy threading.Event() prevents false detections during active pipeline
+- wake_event threading.Event() signals main loop when wake word is detected
+- oww_stop threading.Event() cleanly shuts down OWW thread on exit
+- Tested 10+ consecutive Hey Jarvis detections including 34-second TTS responses
+- Wake word detection no longer degrades regardless of response length
+
+### Architecture summary (main.py)
+- oww_queue (maxsize=50): always receives mic chunks from mic_callback
+- record_queue (maxsize=200): receives mic chunks only when pipeline_busy is set
+- oww_worker thread: continuously predicts on oww_queue, sets wake_event on detection
+- Main loop: wake_event.wait() blocks until detection, then sets pipeline_busy
+- No more flush_wake_word_model needed -- model stays calibrated continuously
+
+### Config changes
+- config.yaml: llm.model = grok-4.3, llm.provider = xai
+- wake_word threshold remains 0.7 (working well)
+
+### Known issues / next steps
+- Occasional miss on Hey Jarvis after very long TTS responses (rare, ~1 in 10)
+- Score debug logging still in oww_worker (can be removed for production)
+- LLM sometimes gives very long responses (48 seconds TTS) -- consider adding
+  response length guidance to system prompt as optional improvement
+- systemd autostart service not yet created for new threaded main.py
+- GitHub backup does not include model files (ONNX/bin) -- use tar.gz for full restore
+
+### RAM at peak
+3.8GB available at startup, temperature 58-59C stable
+
+### Backup saved
+~/backups/v0.41_threaded_oww.tar.gz

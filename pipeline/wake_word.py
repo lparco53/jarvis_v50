@@ -4,9 +4,7 @@ import numpy as np
 from openwakeword.model import Model
 from loguru import logger
 from pathlib import Path
-
 CHUNK_SAMPLES = 1280
-
 def load_wake_word_model(config):
     project_root = Path(config["project_root"])
     model_path = project_root / config["wake_word"]["model_path"]
@@ -16,7 +14,6 @@ def load_wake_word_model(config):
     model = Model(wakeword_models=[str(model_path)], inference_framework="onnx")
     logger.info("Wake word model loaded OK")
     return model
-
 def listen_for_wake_word(config, oww_model, mic_queue):
     threshold = config["wake_word"]["threshold"]
     mic_index = config["audio"]["mic_device_index"]
@@ -44,6 +41,9 @@ def listen_for_wake_word(config, oww_model, mic_queue):
             logger.info(f"[DEBUG] Processed {chunks} chunks, queue size: {mic_queue.qsize()}")
         
         scores = oww_model.predict(chunk)
+        
+        if chunks % 50 == 0:
+            logger.info(f"[SCORES] {scores}")
         
         if chunks <= 10:
             continue
