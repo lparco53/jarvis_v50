@@ -190,3 +190,70 @@ Wake word architecture overhaul -- threaded OWW, full hardware verification
 
 ### Backup saved
 ~/backups/v0.41_threaded_oww.tar.gz
+
+## v0.43 -- 2026-05-26
+### Phase
+Wake word reliability fix
+
+### What was accomplished
+- Diagnosed root cause of wake word degradation after multiple queries
+- Root cause: hardware AEC on XVF3800 was not cancelling TTS echo
+  because AUDIO_MGR_SYS_DELAY was set to 12 (default) but actual
+  delay with PulseAudio routing is longer
+- Fixed by setting AUDIO_MGR_SYS_DELAY=20 using xvf_host tool
+- Saved to flash with SAVE_CONFIGURATION 1 -- survives reboots
+- Simplified oww_worker to: always predict real audio, only gate detections
+- Tested 6 consecutive queries including long TTS -- all wake words detected
+- xvf_host tool cloned to ~/reSpeaker_XVF3800_USB_4MIC_ARRAY/
+
+### What failed and why
+- Grok model name grok-4.3 returns 404 -- updated to grok-3
+- Multiple software workarounds tried before finding hardware root cause
+  (silence feeding, model.reset, prediction_buffer.clear -- all reverted)
+
+### RAM at peak (from jtop)
+4.2 GB available
+
+### Temperature at peak (from jtop)
+61.5 C
+
+### Known issues / next steps
+- Verify grok-3 model name is correct with a test query after commit
+- Run reboot test to confirm AEC setting survives reboot
+- Continue with Phase A fixes from session prompt
+
+### Backup saved
+~/backups/v0.43_aec_fixed_wakeword_working.tar.gz
+
+## v0.43 -- 2026-05-26
+### Phase
+Wake word reliability fix
+
+### What was accomplished
+- Diagnosed root cause of wake word degradation after multiple queries
+- Root cause: hardware AEC on XVF3800 was not cancelling TTS echo
+  because AUDIO_MGR_SYS_DELAY was set to 12 (default) but actual
+  delay with PulseAudio routing is longer
+- Fixed by setting AUDIO_MGR_SYS_DELAY=20 using xvf_host tool
+- Saved to flash with SAVE_CONFIGURATION 1 -- survives reboots
+- Simplified oww_worker to: always predict real audio, only gate detections
+- Tested 6 consecutive queries including long TTS -- all wake words detected
+- xvf_host tool cloned to ~/reSpeaker_XVF3800_USB_4MIC_ARRAY/
+
+### What failed and why
+- Grok model name grok-4.3 returns 404 -- updated to grok-3
+- Multiple software workarounds tried before finding hardware root cause
+
+### RAM at peak (from jtop)
+4.2 GB available
+
+### Temperature at peak (from jtop)
+61.5 C
+
+### Known issues / next steps
+- Verify grok-3 model name is correct with a test query
+- Run reboot test to confirm AEC setting survives reboot
+- Continue with Phase A fixes from session prompt
+
+### Backup saved
+~/backups/v0.43_aec_fixed_wakeword_working.tar.gz

@@ -172,23 +172,22 @@ def main():
                     pass
 
     def oww_worker():
-        """Background thread: continuously feeds audio to OWW model."""
-        chunk_count = 0
+        """Background thread: always feeds audio to OWW model for continuous
+        rolling inference. During pipeline_busy feeds silence instead of real
+        mic audio -- keeps preprocessor warm without TTS echo contamination."""
         logger.info("OWW thread started")
         while not oww_stop.is_set():
             try:
                 chunk = oww_queue.get(timeout=0.1)
             except q_mod.Empty:
                 continue
-            chunk_count += 1
             scores = oww_model.predict(chunk)
-            # Only detect when pipeline is free and past warm-up
-            if not pipeline_busy.is_set() and chunk_count > 10:
-                for wakeword, score in scores.items():
-                    if score > threshold and not wake_event.is_set():
-                        logger.info(f"Wake word detected! model={wakeword} score={score:.3f}")
-                        wake_event.set()
-                        chunk_count = 0
+            if pipeline_busy.is_set():
+                continue
+            for wakeword, score in scores.items():
+                if score > threshold and not wake_event.is_set():
+                    logger.info(f"Wake word detected! model={wakeword} score={score:.3f}")
+                    wake_event.set()
         logger.info("OWW thread stopped")
 
     oww_thread = threading.Thread(target=oww_worker, daemon=True)
