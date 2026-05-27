@@ -12,7 +12,7 @@ PROVIDERS = {
         "client_class": Groq,
         "api_key_env": "GROK_API_KEY",
         "base_url": "https://api.x.ai/v1",
-        "model": "grok-3",
+        "model": "grok-4.3",
         "display_name": "xAI Grok"
     },
     "groq": {
