@@ -9,8 +9,8 @@ from loguru import logger
 import os
 
 PLAYBACK_RATE  = 44100
-SPEAKER_DEVICE = 31
-PEAK_TARGET    = 0.50
+SPEAKER_DEVICE = None
+PEAK_TARGET    = 0.85
 
 def load_tts_model(config):
     api_key = os.getenv("GROQ_API_KEY", "")

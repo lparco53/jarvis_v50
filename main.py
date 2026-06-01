@@ -21,7 +21,7 @@ from pipeline.stt import load_stt_model, transcribe
 from pipeline.tts import load_tts_model, speak
 from pipeline.brain import load_brain, think, switch_provider
 
-COOLDOWN_SECONDS = 1.5
+COOLDOWN_SECONDS = 0.5
 
 
 def check_system_health():
@@ -63,38 +63,69 @@ def check_network():
         return False
 
 
-def ensure_audio_routing():
+def discover_audio_devices():
+    """Find mic and speaker by name, not by device number.
+    Works after reboot regardless of USB enumeration order.
+    Priority: ReSpeaker > Brio (mic), ReSpeaker > Jieli (speaker)"""
     import subprocess
+    mic_names = ["respeaker", "xvf3800", "seeed", "brio"]
+    spk_names = ["respeaker", "xvf3800", "seeed", "jieli", "composite"]
+    pulse_spk_names = ["reSpeaker", "Seeed", "Jieli"]
+    # Find mic and speaker in sounddevice
+    mic_idx = None
+    mic_channels = 1
+    mic_found = "none"
+    spk_idx = None
+    for i, d in enumerate(sd.query_devices()):
+        name_lower = d["name"].lower()
+        if mic_idx is None and d["max_input_channels"] > 0:
+            for mn in mic_names:
+                if mn in name_lower:
+                    mic_idx = i
+                    mic_channels = min(d["max_input_channels"], 2)
+                    mic_found = d["name"]
+                    if "respeaker" in name_lower or "xvf3800" in name_lower:
+                        mic_channels = 2
+                    break
+        if spk_idx is None and d["max_output_channels"] > 0:
+            for sn in spk_names:
+                if sn in name_lower:
+                    spk_idx = i
+                    break
+    if mic_idx is not None:
+        logger.info(f"Mic found: device {mic_idx} = {mic_found} ({mic_channels}ch)")
+    else:
+        logger.error("No known microphone found!")
+    # Set PulseAudio default sink and source
     try:
-        result = subprocess.run(["pactl", "info"], capture_output=True, text=True, timeout=5)
-        default_sink = ""
+        result = subprocess.run(["pactl", "list", "sinks", "short"],
+                                capture_output=True, text=True, timeout=5)
         for line in result.stdout.split("\n"):
-            if "Default Sink:" in line:
-                default_sink = line.split(":", 1)[1].strip()
-                break
-        if "reSpeaker" in default_sink or "Seeed" in default_sink:
-            logger.info(f"Audio routing OK: {default_sink}")
-            return
-        logger.warning(f"Audio routing broken (current: {default_sink}) - fixing...")
-        result = subprocess.run(["pactl", "list", "sinks", "short"], capture_output=True, text=True, timeout=5)
-        for line in result.stdout.split("\n"):
-            if "reSpeaker" in line or "Seeed" in line:
-                parts = line.split()
-                if len(parts) >= 2:
-                    sink_name = parts[1]
+            for pn in pulse_spk_names:
+                if pn in line:
+                    sink_name = line.split()[1]
                     subprocess.run(["pactl", "set-default-sink", sink_name], timeout=5)
-                    logger.info(f"Audio routing fixed: {sink_name}")
-                    return
-        logger.warning("Could not find ReSpeaker sink to set as default")
+                    logger.info(f"PulseAudio sink: {sink_name}")
+                    break
+        result = subprocess.run(["pactl", "list", "sources", "short"],
+                                capture_output=True, text=True, timeout=5)
+        for line in result.stdout.split("\n"):
+            for mn in ["reSpeaker", "Seeed", "Brio"]:
+                if mn in line and "monitor" not in line:
+                    src_name = line.split()[1]
+                    subprocess.run(["pactl", "set-default-source", src_name], timeout=5)
+                    logger.info(f"PulseAudio source: {src_name}")
+                    break
     except Exception as e:
-        logger.warning(f"Audio routing check failed: {e}")
+        logger.warning(f"PulseAudio setup: {e}")
+    return mic_idx, mic_channels
 
 
 def beep(config):
     rate = config["audio"]["sample_rate"]
     t    = np.linspace(0, 0.15, int(rate * 0.15), False)
     tone = (np.sin(2 * np.pi * 880 * t) * 0.3).astype(np.float32)
-    sd.play(tone, samplerate=rate, device=config["audio"]["speaker_device_index"])
+    sd.play(tone, samplerate=rate, device=None)
     sd.wait()
 
 
@@ -123,9 +154,10 @@ def main():
     logger.info("=== JARVIS V32 STARTING ===")
     check_system_health()
     check_network()
-    ensure_audio_routing()
+    mic_idx, mic_channels = discover_audio_devices()
 
     config       = load_config()
+    config['audio']['mic_device_index'] = mic_idx
     oww_model    = load_wake_word_model(config)
     stt_model    = load_stt_model(config)
     warmup_stt(stt_model)
@@ -171,37 +203,52 @@ def main():
                 except q_mod.Full:
                     pass
 
-    def oww_worker():
-        """Background thread: always feeds audio to OWW model for continuous
-        rolling inference. During pipeline_busy feeds silence instead of real
-        mic audio -- keeps preprocessor warm without TTS echo contamination."""
-        logger.info("OWW thread started")
-        while not oww_stop.is_set():
+    def wait_for_wake_word():
+        """Simple blocking wake word detection.
+        Creates a fresh model each time for guaranteed clean state.
+        No background thread needed -- simple and reliable."""
+        nonlocal oww_model
+        logger.info("Loading fresh wake word model...")
+        oww_model = load_wake_word_model(config)
+        # Drain any stale audio from queue
+        drained = 0
+        while True:
             try:
-                chunk = oww_queue.get(timeout=0.1)
+                oww_queue.get_nowait()
+                drained += 1
+            except q_mod.Empty:
+                break
+        if drained > 0:
+            logger.info(f"Drained {drained} stale chunks from queue")
+        # Warmup: feed real audio but ignore scores
+        logger.info("Warming up wake word model...")
+        for i in range(10):
+            try:
+                chunk = oww_queue.get(timeout=0.5)
+                oww_model.predict(chunk)
+            except q_mod.Empty:
+                continue
+        logger.info("LISTENING for wake word...")
+        while True:
+            try:
+                chunk = oww_queue.get(timeout=1.0)
             except q_mod.Empty:
                 continue
             scores = oww_model.predict(chunk)
-            if pipeline_busy.is_set():
-                continue
             for wakeword, score in scores.items():
-                if score > threshold and not wake_event.is_set():
+                if score > threshold:
                     logger.info(f"Wake word detected! model={wakeword} score={score:.3f}")
-                    wake_event.set()
-        logger.info("OWW thread stopped")
-
-    oww_thread = threading.Thread(target=oww_worker, daemon=True)
+                    return True
 
     mic_stream = sd.InputStream(
         device=config["audio"]["mic_device_index"],
         samplerate=config["audio"]["sample_rate"],
-        channels=2, dtype="float32", blocksize=1280,
+        channels=mic_channels, dtype="float32", blocksize=1280,
         latency="high",
         callback=mic_callback
     )
     mic_stream.start()
     logger.info("Mic stream open -- stays open entire session")
-    oww_thread.start()
 
     speak("Jarvis is ready.", tts_model, config)
     logger.info("=== JARVIS V32 READY ===")
@@ -209,62 +256,91 @@ def main():
     while True:
         try:
             logger.info("STATE: LISTENING")
-            wake_event.clear()
             pipeline_busy.clear()
-            wake_event.wait()          # block until OWW thread detects wake word
+            wait_for_wake_word()       # block until wake word detected
 
-            logger.info("STATE: RECORDING")
-            pipeline_busy.set()        # stop OWW detection, start recording queue
-            beep(config)
-            audio = record_until_silence(config, record_queue)
-            pipeline_busy.clear()
+            # Enter CONVERSATION MODE -- no wake word needed until silence
+            conversation_active = True
+            empty_count = 0
+            first_question = True
+            while conversation_active:
+                logger.info("STATE: RECORDING")
+                pipeline_busy.set()
+                if first_question:
+                    beep(config)
+                    first_question = False
 
-            if len(audio) == 0:
-                logger.warning("No audio -- returning to LISTENING")
-                continue
-
-            pipeline_busy.set()        # keep busy during STT/think/speak
-            logger.info("STATE: THINKING")
-            text = transcribe(audio, stt_model)
-            if not text.strip():
-                logger.warning("Nothing transcribed -- returning to LISTENING")
-                speak("I did not catch that.", tts_model, config)
-                pipeline_busy.clear()
-                continue
-
-            text_lower = text.lower()
-            logger.info(f"Transcribed: {text!r}")
-
-            if any(x in text_lower for x in ["switch to grok", "switch to gruck", "switch to grog", "switch to grock", "switch to xai"]):
-                new_client, display = switch_provider("grok")
-                if new_client:
-                    client = new_client
-                    speak(f"Switched to {display}.", tts_model, config)
+                # In conversation mode, use longer silence timeout
+                conv_config = dict(config)
+                conv_config["recorder"] = dict(config["recorder"])
+                if empty_count == 0:
+                    conv_config["recorder"]["silence_duration"] = 1.0
                 else:
-                    speak("I could not switch to Grok. Please check your xAI API key.", tts_model, config)
-                pipeline_busy.clear()
-                continue
-            elif any(x in text_lower for x in ["switch to llama", "switch to lamma", "switch to lemma", "switch to groq"]):
-                new_client, display = switch_provider("groq")
-                if new_client:
-                    client = new_client
-                    speak(f"Switched to {display}.", tts_model, config)
-                else:
-                    speak("I could not switch to Llama. Please check your Groq API key.", tts_model, config)
-                pipeline_busy.clear()
-                continue
+                    conv_config["recorder"]["silence_duration"] = 5.0
 
-            reply = think(text, client, history, config)
-            logger.info("STATE: SPEAKING")
-            stop_event = threading.Event()
-            speak(reply, tts_model, config, stop_event=stop_event)
-            logger.info("STATE: COOLDOWN")
-            time.sleep(COOLDOWN_SECONDS)
-            pipeline_busy.clear()
+                audio = record_until_silence(conv_config, record_queue)
+                pipeline_busy.clear()
+
+                if len(audio) == 0:
+                    logger.info("No audio -- exiting conversation")
+                    conversation_active = False
+                    break
+
+                pipeline_busy.set()
+                logger.info("STATE: THINKING")
+                text = transcribe(audio, stt_model)
+
+                if not text.strip():
+                    empty_count += 1
+                    if empty_count >= 2:
+                        logger.info("Silence -- exiting conversation")
+                        conversation_active = False
+                        pipeline_busy.clear()
+                        break
+                    logger.warning("Nothing transcribed -- listening again")
+                    pipeline_busy.clear()
+                    continue
+
+                empty_count = 0
+                text_lower = text.lower()
+                logger.info(f"Transcribed: {text!r}")
+
+                # Check for exit phrases
+                if any(x in text_lower for x in ["goodbye", "go to sleep", "that's all", "thats all", "never mind", "stop"]):
+                    speak("Going back to sleep.", tts_model, config)
+                    conversation_active = False
+                    pipeline_busy.clear()
+                    break
+
+                if any(x in text_lower for x in ["switch to grok", "switch to gruck", "switch to grog", "switch to grock", "switch to xai"]):
+                    new_client, display = switch_provider("grok")
+                    if new_client:
+                        client = new_client
+                        speak(f"Switched to {display}.", tts_model, config)
+                    else:
+                        speak("I could not switch to Grok. Please check your xAI API key.", tts_model, config)
+                    pipeline_busy.clear()
+                    continue
+                elif any(x in text_lower for x in ["switch to llama", "switch to lamma", "switch to lemma", "switch to groq"]):
+                    new_client, display = switch_provider("groq")
+                    if new_client:
+                        client = new_client
+                        speak(f"Switched to {display}.", tts_model, config)
+                    else:
+                        speak("I could not switch to Llama. Please check your Groq API key.", tts_model, config)
+                    pipeline_busy.clear()
+                    continue
+
+                reply = think(text, client, history, config)
+                logger.info("STATE: SPEAKING")
+                stop_event = threading.Event()
+                speak(reply, tts_model, config, stop_event=stop_event)
+                logger.info("STATE: CONVERSATION -- ready for next question")
+                time.sleep(0.3)
+                pipeline_busy.clear()
 
         except KeyboardInterrupt:
             logger.info("Shutdown requested")
-            oww_stop.set()
             speak("Goodbye Lou.", tts_model, config)
             break
         except Exception as e:

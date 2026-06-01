@@ -1,5 +1,6 @@
 # pipeline/brain.py
 import os
+from datetime import datetime
 import json
 from pathlib import Path
 from groq import Groq
@@ -98,7 +99,7 @@ def think(user_input, client, history, config):
             response = client.chat.completions.create(
                 model=model,
                 messages=[
-                    {"role": "system", "content": f"You are Jarvis, a helpful voice assistant running on a Jetson Orin Nano in {config['llm']['location']}. Keep responses concise and conversational."},
+                    {"role": "system", "content": f"You are Jarvis, a helpful voice assistant running on a Jetson Orin Nano in {config['llm']['location']}. Keep responses concise and conversational. Current time: " + datetime.now().strftime("%A %B %d, %Y at %I:%M %p") + "."},
                     *history[-config["llm"]["memory_limit"]:]
                 ]
             )

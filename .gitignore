@@ -1,9 +1,8 @@
-.env
 venv/
 __pycache__/
 *.pyc
-data/chroma_db/
-logs/*.log
+.env
+logs/
 data/models/*.onnx
-data/models/*.bin*.bak
-*.bak2
+xvf3800_tools/
+*.wav

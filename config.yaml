@@ -1,12 +1,12 @@
 audio:
   mic_device_index: 0
   sample_rate: 16000
-  speaker_device_index: 31
+  speaker_device_index: 27
 llm:
   location: Bancroft, Ontario, Canada
   memory_limit: 10
-  model: grok-4.3
-  provider: xai
+  model: meta-llama/llama-4-scout-17b-16e-instruct
+  provider: groq
 recorder:
   silence_duration: 1.0
   vad_threshold: 0.01
